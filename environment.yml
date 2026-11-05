@@ -1,0 +1,11 @@
+name: caid_eval_kit
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - tqdm
+  - matplotlib
+  - jupyter

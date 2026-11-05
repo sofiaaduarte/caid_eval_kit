@@ -1,0 +1,7 @@
+numpy
+pandas
+scipy
+tqdm
+matplotlib
+# only for plot_curves.ipynb
+jupyter
