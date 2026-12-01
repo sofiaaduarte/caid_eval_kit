@@ -7,12 +7,14 @@ Self-contained toolkit to evaluate `.caid` prediction files against CAID referen
   (a copy is included in `vectorized_metrics/`; nothing else needs to be installed).
 - **ROC and Precision-Recall curves** of your methods vs. the CAID competitors, computed with the
   same code, so the AUC/APS in the plots match the metrics table.
+- **DeLong** analysis of AUC-ROC: 95% confidence interval of every method, a matrix comparing those intervals,
+  and a paired DeLong test of each of your methods vs every other method.
 
 ## Folder layout
 
 ```
 caid_eval_kit/
-├── run_evaluation.py          # MAIN SCRIPT: metrics + curves (settings at the top)
+├── run_evaluation.py          # MAIN SCRIPT: metrics + curves + DeLong test (settings at the top)
 ├── plot_curves.ipynb          # same curves, interactively
 ├── environment.yml            # conda environment
 ├── requirements.txt           # same dependencies, for pip
@@ -22,7 +24,7 @@ caid_eval_kit/
 │       ├── my_methods/        # <- put YOUR .caid files here
 │       └── competitors/       # <- put the competitors' .caid files here
 ├── results/                   # outputs (created by the script)
-├── kit_utils/                 # helper code (metrics.py, curves.py)
+├── kit_utils/                 # helper code (metrics.py, curves.py, delong.py)
 └── vectorized_metrics/        # CAID assessment code
 ```
 
@@ -71,6 +73,9 @@ predictions and outputs are not committed by accident.
 | `RESULTS_DIR`     | `results`                       | Output folder                                                  |
 | `RUN_METRICS`     | `True`                          | Compute the CAID metrics table                                 |
 | `PLOT_CURVES`     | `True`                          | Plot the ROC + PR curves                                       |
+| `RUN_DELONG`      | `True`                          | DeLong AUC-ROC confidence intervals, CI matrix and tests       |
+| `DELONG_ALPHA`    | `0.05`                          | Significance level of the DeLong test                          |
+| `DELONG_TOP_N`    | `None`                          | `None` = all methods in the CI matrix figure, or e.g. `10` (top 10 by AUC) |
 | `FIG_FORMATS`     | `["png"]`                       | Figure formats, e.g. `["png", "pdf"]`                          |
 
 Relative paths are relative to the `caid_eval_kit` folder, so the script can be run from anywhere.
@@ -83,6 +88,10 @@ Absolute paths also work (e.g. if the competitors' predictions are somewhere els
 | `caid_metrics.csv`                         | One row per partition × threshold (`metric`) × method               |
 | `curves_summary.csv`                       | `aucroc`, `aucpr`, `aps` of each curve                              |
 | `figures/curves_<partition>.png`           | ROC (left) and Precision-Recall (right) curves                      |
+| `delong_auc_ci.csv`                        | AUC-ROC and 95% DeLong confidence interval of each method           |
+| `delong_ci_comparison_<partition>.csv`     | Matrix comparing the confidence intervals (0 / 1 / 2, see below)    |
+| `figures/delong_ci_comparison_<partition>.png` | Heatmap of that matrix                                          |
+| `delong_tests.csv`                         | DeLong test of AUC-ROC, one row per pair of methods                 |
 | `caid_metrics/<partition>/<method>/`       | Raw vectorized_metrics output                                       |
 
 Columns of `caid_metrics.csv`:
@@ -94,6 +103,23 @@ Columns of `caid_metrics.csv`:
 - `aucroc`, `aucpr`, `aps`: threshold-independent (same value for both `metric` rows)
 - `bac` balanced accuracy, `f1s` F1, `f05`/`f2s` F-beta, `mcc` Matthews corr. coef., `tpr` recall,
   `tnr` specificity, `ppv` precision, `npv`, `fpr`, `fnr`, `csi`, `inf`, `mk`, `fom`, `thr` threshold.
+
+DeLong confidence intervals (`delong_auc_ci.csv`, `delong_ci_comparison_<partition>.*`):
+
+- AUC-ROC and 95% DeLong CI of every method on all the residues it predicts (same AUC as `caid_metrics.csv`).
+- The CI matrix (same as `boxplot_delong_confidence_intervals` in `vectorized_metrics/delong.py`) has the
+  methods sorted by AUC (best first); cell [row, column] is `2` (green) if the CI of the row is entirely above
+  the CI of the column, `0` (red) if entirely below, `1` (gray) if they overlap. Your methods are in bold.
+
+DeLong test (`delong_tests.csv`):
+
+- Each of your methods (`method_1`) is compared with every other method (`method_2`): the competitors and
+  your other methods. The test is paired, so each pair is evaluated only on the residues that **both**
+  methods predict (`n_residues`); if their coverage differs, `auc_1`/`auc_2` can differ slightly from
+  `caid_metrics.csv`.
+- Columns: `auc_1`, `auc_2` with their 95% DeLong confidence intervals (`*_ci_low`, `*_ci_high`),
+  `auc_diff` = `auc_1 - auc_2`, two-sided `p_value` (and `log10_p_value`), `significant` (`p_value < DELONG_ALPHA`).
+- Code: `kit_utils/delong.py` (uses `vectorized_metrics/delong.py`).
 
 ## File formats
 
