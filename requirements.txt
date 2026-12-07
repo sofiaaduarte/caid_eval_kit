@@ -3,5 +3,6 @@ pandas
 scipy
 tqdm
 matplotlib
+pyyaml
 # only for plot_curves.ipynb
 jupyter

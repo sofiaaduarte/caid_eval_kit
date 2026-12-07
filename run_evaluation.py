@@ -5,11 +5,13 @@ CAID evaluation of .caid prediction files: metrics (vectorized_metrics) + ROC / 
 Usage:
     1. Put your .caid files in data/predictions/my_methods/
        and the competitors' .caid files in data/predictions/competitors/
-    2. (Optional) edit the SETTINGS below
-    3. python run_evaluation.py
+    2. (Optional) edit the settings in config.yaml
+    3. python run_evaluation.py                          (settings from config.yaml)
+       python run_evaluation.py --config my_config.yaml  (settings from another file)
 
-Results are saved in results/ (see README.md).
+Results are saved in the results_dir of the settings (see README.md).
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -21,41 +23,18 @@ import pandas as pd
 KIT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT_DIR))  # to import vectorized_metrics and kit_utils from anywhere
 
+from kit_utils.config import load_settings, resolve, save_settings
 from kit_utils.metrics import get_caid_metrics
 from kit_utils.curves import partition_curves, plot_curves, curves_summary
 from kit_utils.delong import (aligned_scores, auc_confidence_intervals, ci_comparison_matrix,
                               plot_ci_comparison, delong_tests)
 
-# ======================================================================================
-# SETTINGS (relative paths are relative to this folder)
-# ======================================================================================
-REFERENCE_DIR = "data/references"         # reference files: <partition>.fasta
-PARTITIONS = None                         # None = every .fasta in REFERENCE_DIR, or e.g. ["binding"]
 
-MY_METHODS_DIR = "data/predictions/my_methods"
-MY_METHODS = None                         # None = every .caid in the folder, or e.g. ["method_A", "method_B"]
-
-COMPETITORS_DIR = "data/predictions/competitors"
-COMPETITORS = None                        # None = every .caid in the folder, or e.g. ["AlphaFold-binding", "DisoFLAG-PB"]
-
-RESULTS_DIR = "results"
-
-RUN_METRICS = True                        # CAID metrics table -> results/caid_metrics.csv
-PLOT_CURVES = True                        # ROC + PR curves -> results/figures/curves_<partition>.png
-RUN_DELONG = True                         # DeLong AUC-ROC confidence intervals and tests:
-                                          #   results/delong_auc_ci.csv + delong_ci_comparison_<partition>.csv
-                                          #   + figures/delong_ci_comparison_<partition>.png (CI matrix)
-                                          #   results/delong_tests.csv (p-values, my methods vs the others)
-DELONG_ALPHA = 0.05                       # significance level of the DeLong test
-DELONG_TOP_N = None                       # None = all methods in the CI matrix figure, or e.g. 10 (top 10 by AUC)
-FIG_FORMATS = ["png"]                   # e.g. ["png", "pdf", "svg"]
-DPI = 150
-# ======================================================================================
-
-
-def resolve(path) -> Path:
-    path = Path(path)
-    return path if path.is_absolute() else KIT_DIR / path
+def parse_args():
+    parser = argparse.ArgumentParser(description="CAID evaluation of .caid prediction files")
+    parser.add_argument("-c", "--config", type=Path, default=KIT_DIR / "config.yaml",
+                        help="YAML file with the settings (default: config.yaml in the caid_eval_kit folder)")
+    return parser.parse_args()
 
 
 def list_caid_files(folder: Path, names=None) -> list:
@@ -76,36 +55,50 @@ def list_caid_files(folder: Path, names=None) -> list:
 
 
 def main():
-    reference_dir = resolve(REFERENCE_DIR)
-    results_dir = resolve(RESULTS_DIR)
-    partitions = PARTITIONS or sorted(f.stem for f in reference_dir.glob("*.fasta"))
+    config_file = parse_args().config
+    try:
+        cfg = load_settings(config_file)
+    except (FileNotFoundError, ValueError) as e:
+        sys.exit(f"ERROR in the settings: {e}")
+    if cfg.per_protein_metrics and not cfg.run_metrics:
+        print("WARNING: per_protein_metrics needs run_metrics: true, so it is ignored")
+
+    reference_dir = resolve(cfg.reference_dir)
+    results_dir = resolve(cfg.results_dir)
+    partitions = cfg.partitions or sorted(f.stem for f in reference_dir.glob("*.fasta"))
     if not partitions:
         sys.exit(f"No reference files (*.fasta) in {reference_dir}")
 
     prediction_files = {
-        "my_method": list_caid_files(resolve(MY_METHODS_DIR), MY_METHODS),
-        "competitor": list_caid_files(resolve(COMPETITORS_DIR), COMPETITORS),
+        "my_method": list_caid_files(resolve(cfg.my_methods_dir), cfg.my_methods),
+        "competitor": list_caid_files(resolve(cfg.competitors_dir), cfg.competitors),
     }
     if not any(prediction_files.values()):
         sys.exit("No .caid prediction files found. Put them in "
-                 f"{resolve(MY_METHODS_DIR)} and/or {resolve(COMPETITORS_DIR)}")
+                 f"{resolve(cfg.my_methods_dir)} and/or {resolve(cfg.competitors_dir)}")
 
+    print(f"Config:      {config_file}")
     print(f"Partitions:  {partitions}")
     print(f"My methods:  {[f.stem for f in prediction_files['my_method']]}")
     print(f"Competitors: {[f.stem for f in prediction_files['competitor']]}")
     results_dir.mkdir(parents=True, exist_ok=True)
+    save_settings(cfg, results_dir / "config_used.yaml")  # record of the settings of this run
 
-    if RUN_METRICS:
+    if cfg.run_metrics:
         print("\n=== CAID METRICS ===")
-        metrics = get_caid_metrics(reference_dir, partitions, prediction_files, results_dir)
+        metrics, per_protein = get_caid_metrics(reference_dir, partitions, prediction_files, results_dir,
+                                                per_protein=cfg.per_protein_metrics)
         columns = ["partition", "metric", "group", "prediction", "aucroc", "aps", "f1s", "mcc", "thr"]
         with pd.option_context("display.width", 200, "display.max_rows", 500):
             print(metrics[[c for c in columns if c in metrics]]
                   .sort_values(["partition", "metric", "aucroc"], ascending=[True, True, False])
                   .to_string(index=False))
         print(f"Saved: {results_dir / 'caid_metrics.csv'}")
+        if per_protein is not None:
+            print(f"Saved: {results_dir / 'caid_metrics_per_protein.csv'} "
+                  f"({per_protein['protein'].nunique()} proteins, {len(per_protein)} rows)")
 
-    if PLOT_CURVES:
+    if cfg.plot_curves:
         print("\n=== ROC / PR CURVES ===")
         figures_dir = results_dir / "figures"
         figures_dir.mkdir(parents=True, exist_ok=True)
@@ -116,16 +109,16 @@ def main():
                 print(f"[{partition}] no curves to plot")
                 continue
             fig = plot_curves(curves, partition)
-            for fmt in FIG_FORMATS:
-                fig.savefig(figures_dir / f"curves_{partition}.{fmt}", dpi=DPI, bbox_inches="tight")
+            for fmt in cfg.fig_formats:
+                fig.savefig(figures_dir / f"curves_{partition}.{fmt}", dpi=cfg.dpi, bbox_inches="tight")
             plt.close(fig)
             summaries.append(curves_summary(curves, partition))
-            print(f"[{partition}] saved {figures_dir / f'curves_{partition}'} ({', '.join(FIG_FORMATS)})")
+            print(f"[{partition}] saved {figures_dir / f'curves_{partition}'} ({', '.join(cfg.fig_formats)})")
         if summaries:
             pd.concat(summaries).to_csv(results_dir / "curves_summary.csv", index=False)
             print(f"Saved: {results_dir / 'curves_summary.csv'}")
 
-    if RUN_DELONG:
+    if cfg.run_delong:
         print("\n=== DELONG (AUC-ROC) ===")
         figures_dir = results_dir / "figures"
         figures_dir.mkdir(parents=True, exist_ok=True)
@@ -142,15 +135,15 @@ def main():
             ci_tables.append(auc_table)
             comparisons = ci_comparison_matrix(auc_table)
             comparisons.to_csv(results_dir / f"delong_ci_comparison_{partition}.csv")
-            fig = plot_ci_comparison(comparisons, partition, top_n=DELONG_TOP_N, my_methods=my_methods)
-            for fmt in FIG_FORMATS:
-                fig.savefig(figures_dir / f"delong_ci_comparison_{partition}.{fmt}", dpi=DPI, bbox_inches="tight")
+            fig = plot_ci_comparison(comparisons, partition, top_n=cfg.delong_top_n, my_methods=my_methods)
+            for fmt in cfg.fig_formats:
+                fig.savefig(figures_dir / f"delong_ci_comparison_{partition}.{fmt}", dpi=cfg.dpi, bbox_inches="tight")
             plt.close(fig)
             print(f"[{partition}] saved {results_dir / f'delong_ci_comparison_{partition}.csv'} "
-                  f"and {figures_dir / f'delong_ci_comparison_{partition}'} ({', '.join(FIG_FORMATS)})")
+                  f"and {figures_dir / f'delong_ci_comparison_{partition}'} ({', '.join(cfg.fig_formats)})")
 
             # Paired DeLong test: my methods vs the others
-            table = delong_tests(states, scores, groups, partition, alpha=DELONG_ALPHA)
+            table = delong_tests(states, scores, groups, partition, alpha=cfg.delong_alpha)
             if table.empty:
                 print(f"[{partition}] no pairs for the DeLong test (needs at least one file in my_methods)")
                 continue

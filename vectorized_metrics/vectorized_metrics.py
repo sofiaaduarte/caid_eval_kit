@@ -532,9 +532,12 @@ def bvaluation(reference: Path, predictions: list, outpath=".", dataset=True, ta
             bootstrap_metrics = bootstrap_curves_and_metrics(aln_ref_pred, predname, 100)
             bootstrap_metrics.to_csv(outpath / ".".join([refname, run_tag, predname, "bootstrap", "metrics", "csv"]))
 
-        if target is True and summary_only is False:
+        if target is True:
+            # computed also with summary_only=True (needed for all.target.<metric>.metrics.csv below);
+            # only the large per-prediction file (metrics at every threshold) is skipped
             target_metrics = target_curves_and_metrics(aln_ref_pred, predname)
-            target_metrics.to_csv(outpath / ".".join([refname, run_tag, predname, "target", "metrics", "csv"]))
+            if summary_only is False:
+                target_metrics.to_csv(outpath / ".".join([refname, run_tag, predname, "target", "metrics", "csv"]))
 
         # {<label>: <threshold>} for each threshold a file will be saved with metrics optimized for that threshold
         try:
